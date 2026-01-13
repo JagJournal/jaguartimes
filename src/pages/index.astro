@@ -1,21 +1,320 @@
 ---
 import Layout from '../layouts/Layout.astro';
-import ContextAlert from '../components/ContextAlert.astro';
-import Markdown from '../components/Markdown.astro';
-
-const explainer = `
-An Astro website can go way beyond static pages - on the right platform.
-
-Netlify supports not only [Streaming SSR](https://docs.astro.build/en/guides/server-side-rendering/#html-streaming) and fast [Edge Middleware](https://docs.astro.build/en/guides/middleware/), but also [on-demand revalidation](https://www.netlify.com/blog/cache-tags-and-purge-api-on-netlify/) and [stale-while-revalidate](https://www.netlify.com/blog/swr-and-fine-grained-cache-control/). 
-Any page or data can be rebuilt only when needed, without site visitors ever getting a performance hit.
-`;
 ---
 
-<Layout title="Welcome to Astro.">
-    <ContextAlert class="mb-4" />
-    <h1 class="mb-10">Netlify Platform Starter for Astro</h1>
-    <Markdown content={explainer} class="text-lg mb-10" />
-    <p class="mb-8">
-        <a href="https://docs.netlify.com/frameworks/astro/" class="btn btn-lg btn-primary sm:btn-wide">Read the Docs</a>
-    </p>
+<Layout title="Dynamic City Simulation">
+  <section class="space-y-6">
+    <div class="space-y-3">
+      <p class="uppercase tracking-[0.3em] text-xs text-slate-400">Speculative urban futures</p>
+      <h1 class="text-4xl font-semibold text-white">Dynamic City Simulation</h1>
+      <p class="max-w-3xl text-lg text-slate-300">
+        Explore alternative realities for real geographic places. Each preset anchors the simulation to a real
+        location, but the roads, buildings, and population evolve into a fresh future every time you regenerate.
+      </p>
+    </div>
+
+    <div class="grid gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div class="rounded-3xl border border-slate-800 bg-slate-950/70 p-4 shadow-lg">
+        <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p class="text-sm text-slate-400">Preset location</p>
+            <div class="flex flex-wrap gap-3">
+              <select
+                id="presetSelect"
+                class="rounded-full border border-slate-700 bg-slate-900 px-4 py-2 text-sm text-white"
+              ></select>
+              <button
+                id="regenerate"
+                class="rounded-full bg-sky-500 px-5 py-2 text-sm font-semibold text-slate-950 transition hover:bg-sky-400"
+              >
+                Regenerate future
+              </button>
+            </div>
+          </div>
+          <div class="text-xs text-slate-400">
+            <p><span class="font-semibold text-white" id="seedValue">Seed</span> · Deterministic layout</p>
+            <p id="coordsValue">Coordinates</p>
+          </div>
+        </div>
+        <div class="mt-4 overflow-hidden rounded-2xl border border-slate-800 bg-slate-950">
+          <canvas id="cityCanvas" class="h-[480px] w-full"></canvas>
+        </div>
+      </div>
+
+      <aside class="flex flex-col gap-6">
+        <div class="rounded-3xl border border-slate-800 bg-slate-950/70 p-6">
+          <h2 class="text-lg font-semibold text-white">Simulation traits</h2>
+          <ul class="mt-4 space-y-3 text-sm text-slate-300" id="traitsList"></ul>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-950/70 p-6">
+          <h2 class="text-lg font-semibold text-white">Live metrics</h2>
+          <div class="mt-4 space-y-3 text-sm text-slate-300" id="metricsList"></div>
+        </div>
+        <div class="rounded-3xl border border-slate-800 bg-slate-950/70 p-6 text-sm text-slate-300">
+          <p class="text-white font-semibold">How it works</p>
+          <p class="mt-3">
+            A seeded generator lays down primary arterials radiating from the historical center, then spins out
+            secondary grids and neighborhood clusters influenced by waterways and terrain. Population density flows
+            along these corridors, creating distinct yet believable alternates.
+          </p>
+        </div>
+      </aside>
+    </div>
+  </section>
 </Layout>
+
+<script>
+  const presets = [
+    {
+      id: 'dc',
+      name: 'Washington, DC',
+      center: [38.9072, -77.0369],
+      bounds: [38.78, -77.12, 39.02, -76.92],
+      palette: ['#6ee7ff', '#0f172a', '#1e293b', '#38bdf8', '#fbbf24'],
+      traits: ['Radial civic cores', 'Riverfront spines', 'Dense mixed-use clusters'],
+      density: 0.9,
+      growthBias: 0.65,
+    },
+    {
+      id: 'baltimore',
+      name: 'Baltimore, MD',
+      center: [39.2904, -76.6122],
+      bounds: [39.17, -76.73, 39.38, -76.49],
+      palette: ['#fb7185', '#0f172a', '#1f2937', '#f43f5e', '#facc15'],
+      traits: ['Harbor-oriented grids', 'Industrial reuse districts', 'Rail-inspired corridors'],
+      density: 0.82,
+      growthBias: 0.6,
+    },
+    {
+      id: 'salisbury',
+      name: 'Salisbury, MD',
+      center: [38.3607, -75.5994],
+      bounds: [38.3, -75.72, 38.43, -75.5],
+      palette: ['#a7f3d0', '#0f172a', '#1e293b', '#34d399', '#fef08a'],
+      traits: ['Creek-aligned neighborhoods', 'Agritech campuses', 'Low-rise town centers'],
+      density: 0.68,
+      growthBias: 0.5,
+    },
+  ];
+
+  const canvas = document.getElementById('cityCanvas');
+  const ctx = canvas.getContext('2d');
+  const select = document.getElementById('presetSelect');
+  const seedValue = document.getElementById('seedValue');
+  const coordsValue = document.getElementById('coordsValue');
+  const traitsList = document.getElementById('traitsList');
+  const metricsList = document.getElementById('metricsList');
+  const regenerateButton = document.getElementById('regenerate');
+
+  presets.forEach((preset) => {
+    const option = document.createElement('option');
+    option.value = preset.id;
+    option.textContent = preset.name;
+    select.append(option);
+  });
+
+  const mulberry32 = (seed) => {
+    let t = seed;
+    return () => {
+      t += 0x6d2b79f5;
+      let r = Math.imul(t ^ (t >>> 15), t | 1);
+      r ^= r + Math.imul(r ^ (r >>> 7), r | 61);
+      return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+    };
+  };
+
+  const mapRange = (value, min, max) => min + (max - min) * value;
+
+  const resizeCanvas = () => {
+    const ratio = window.devicePixelRatio || 1;
+    const { clientWidth, clientHeight } = canvas;
+    canvas.width = clientWidth * ratio;
+    canvas.height = clientHeight * ratio;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.scale(ratio, ratio);
+  };
+
+  const getPreset = () => presets.find((preset) => preset.id === select.value) || presets[0];
+
+  const drawCity = ({ preset, seed }) => {
+    const random = mulberry32(seed);
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = preset.palette[1];
+    ctx.fillRect(0, 0, width, height);
+
+    const center = { x: width * 0.55, y: height * 0.55 };
+    const waterways = [];
+    const arterials = [];
+    const buildings = [];
+    const population = [];
+
+    const waterCount = 2 + Math.floor(random() * 2);
+    for (let i = 0; i < waterCount; i += 1) {
+      const startX = mapRange(random(), width * 0.1, width * 0.9);
+      const startY = mapRange(random(), height * 0.1, height * 0.9);
+      const endX = mapRange(random(), width * 0.1, width * 0.9);
+      const endY = mapRange(random(), height * 0.1, height * 0.9);
+      waterways.push({ startX, startY, endX, endY, sway: mapRange(random(), 40, 120) });
+    }
+
+    ctx.strokeStyle = preset.palette[0];
+    ctx.lineWidth = 4;
+    ctx.globalAlpha = 0.5;
+    waterways.forEach((river) => {
+      ctx.beginPath();
+      ctx.moveTo(river.startX, river.startY);
+      ctx.bezierCurveTo(
+        river.startX + river.sway,
+        river.startY - river.sway,
+        river.endX - river.sway,
+        river.endY + river.sway,
+        river.endX,
+        river.endY
+      );
+      ctx.stroke();
+    });
+    ctx.globalAlpha = 1;
+
+    const arterialCount = 5 + Math.floor(random() * 3);
+    for (let i = 0; i < arterialCount; i += 1) {
+      const angle = (Math.PI * 2 * i) / arterialCount + random() * 0.3;
+      const length = mapRange(random(), width * 0.4, width * 0.6);
+      arterials.push({
+        x: center.x + Math.cos(angle) * length,
+        y: center.y + Math.sin(angle) * length,
+        width: mapRange(random(), 3.5, 6),
+      });
+    }
+
+    arterials.forEach((road) => {
+      ctx.strokeStyle = preset.palette[3];
+      ctx.lineWidth = road.width;
+      ctx.beginPath();
+      ctx.moveTo(center.x, center.y);
+      ctx.quadraticCurveTo(
+        mapRange(random(), width * 0.3, width * 0.7),
+        mapRange(random(), height * 0.3, height * 0.7),
+        road.x,
+        road.y
+      );
+      ctx.stroke();
+    });
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 1.5;
+    const gridSpacing = mapRange(random(), 26, 38);
+    for (let x = 0; x < width; x += gridSpacing) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x + mapRange(random(), -12, 12), height);
+      ctx.stroke();
+    }
+    for (let y = 0; y < height; y += gridSpacing) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(width, y + mapRange(random(), -12, 12));
+      ctx.stroke();
+    }
+
+    const buildingCount = Math.floor(mapRange(random(), 120, 180) * preset.density);
+    for (let i = 0; i < buildingCount; i += 1) {
+      const distance = Math.sqrt(random());
+      const angle = random() * Math.PI * 2;
+      const radius = distance * Math.min(width, height) * 0.45;
+      const x = center.x + Math.cos(angle) * radius + mapRange(random(), -12, 12);
+      const y = center.y + Math.sin(angle) * radius + mapRange(random(), -12, 12);
+      const size = mapRange(random(), 6, 28) * (1 - distance * 0.6);
+      const heightFactor = mapRange(random(), 0.6, 1.4) * (1 - distance * 0.4);
+      buildings.push({ x, y, width: size, height: size * heightFactor });
+    }
+
+    buildings.forEach((building, index) => {
+      const shade = index % 4 === 0 ? preset.palette[4] : preset.palette[2];
+      ctx.fillStyle = shade;
+      ctx.globalAlpha = 0.9;
+      ctx.fillRect(building.x, building.y, building.width, building.height);
+    });
+    ctx.globalAlpha = 1;
+
+    const populationCount = Math.floor(mapRange(random(), 220, 360) * preset.density);
+    for (let i = 0; i < populationCount; i += 1) {
+      const distance = Math.sqrt(random());
+      const angle = random() * Math.PI * 2;
+      const radius = distance * Math.min(width, height) * 0.48;
+      const x = center.x + Math.cos(angle) * radius + mapRange(random(), -10, 10);
+      const y = center.y + Math.sin(angle) * radius + mapRange(random(), -10, 10);
+      const size = mapRange(random(), 1.5, 4.5) * (1 - distance * 0.5);
+      population.push({ x, y, size, intensity: 1 - distance });
+    }
+
+    population.forEach((person) => {
+      ctx.fillStyle = `rgba(125, 211, 252, ${0.6 * person.intensity + 0.2})`;
+      ctx.beginPath();
+      ctx.arc(person.x, person.y, person.size, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.3)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([6, 6]);
+    ctx.strokeRect(width * 0.08, height * 0.08, width * 0.84, height * 0.84);
+    ctx.setLineDash([]);
+
+    metricsList.innerHTML = `
+      <div class="flex items-center justify-between">
+        <span>Arterials</span>
+        <span class="text-white font-semibold">${arterialCount}</span>
+      </div>
+      <div class="flex items-center justify-between">
+        <span>Buildings</span>
+        <span class="text-white font-semibold">${buildingCount}</span>
+      </div>
+      <div class="flex items-center justify-between">
+        <span>Population nodes</span>
+        <span class="text-white font-semibold">${populationCount}</span>
+      </div>
+      <div class="flex items-center justify-between">
+        <span>Growth bias</span>
+        <span class="text-white font-semibold">${Math.round(preset.growthBias * 100)}%</span>
+      </div>
+    `;
+  };
+
+  const renderTraits = (preset) => {
+    traitsList.innerHTML = '';
+    preset.traits.forEach((trait) => {
+      const listItem = document.createElement('li');
+      listItem.className = 'flex items-center gap-2';
+      listItem.innerHTML = `<span class="h-2 w-2 rounded-full bg-sky-400"></span>${trait}`;
+      traitsList.append(listItem);
+    });
+  };
+
+  const renderMetadata = (preset, seed) => {
+    seedValue.textContent = `Seed ${seed}`;
+    coordsValue.textContent = `${preset.center[0].toFixed(4)}, ${preset.center[1].toFixed(4)}`;
+  };
+
+  const runSimulation = () => {
+    const preset = getPreset();
+    const seed = Math.floor(Math.random() * 1000000);
+    renderTraits(preset);
+    renderMetadata(preset, seed);
+    drawCity({ preset, seed });
+  };
+
+  const handleResize = () => {
+    resizeCanvas();
+    runSimulation();
+  };
+
+  select.addEventListener('change', runSimulation);
+  regenerateButton.addEventListener('click', runSimulation);
+  window.addEventListener('resize', handleResize);
+
+  resizeCanvas();
+  select.value = presets[0].id;
+  runSimulation();
+</script>
